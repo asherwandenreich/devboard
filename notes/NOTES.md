@@ -1,114 +1,153 @@
 # Devboard notes
 
-Short notes on everything I've learned building this board. Pictures for most of it are in [visuals.html](visuals.html).
+An ESP32 board with Wi-Fi, a small screen for GIFs and download progress, and a USB hub for my mouse and keyboard receivers.
 
-## Electricity basics
-- Voltage = pressure (V), current = flow (A), resistance = a narrow pipe (Ω)
-- Current only flows in a **complete loop**. Break it anywhere and everything stops.
-- **GND** = the return path and the 0V reference. "5V" means 5V higher than GND.
-- Voltage divider: two resistors in series, and the middle point sits at a voltage in between (this is how USB-C CC works)
-- Capacitor = a small energy tank that covers sudden spikes in demand
-- AP Physics 2 / PHYS G280 cover Ohm's law, Kirchhoff, capacitors, and RC circuits. Semiconductors, MCUs, USB, and PCB design come from EE classes or building.
+![The board with every main part labeled](images/board.png)
 
-## Words
-- **MCU**: a microcontroller, a small computer on one chip
-- **Devboard**: a board that makes an MCU easy to power, program, and plug things into
-- **VBUS**: USB's 5V power wire
-- **D+ / D-**: USB 2.0 data pair. Mirrored signals cancel out noise (a differential pair).
-- **CC**: USB-C's "who's plugged in" pins
-- **Pull-up / pull-down**: a resistor from a pin to power / to GND so it sits at a known voltage
-- **Host / device**: the host is in charge (laptop), the device gets plugged in
+## What I actually need to remember
+
+1. Power needs a full loop: 5V in, GND back out.
+2. A capacitor goes from a power pin to GND. It isn't a wire.
+3. Labels only connect if the names match exactly.
+4. Looking connected in KiCad doesn't mean it's connected. Run ERC.
+5. Save in BOTH editors, schematic and PCB.
+
+I don't need to memorize pin numbers, resistor values, or part names. That's what datasheets are for.
+
+## How the board works
+
+![Block diagram of power and USB data](images/map.png)
+
+Orange is power, blue is data. 5V comes in from my Mac and the regulator drops it to 3.3V for the ESP32. The USB-A ports and the hub chip run on the 5V directly.
+
+The hub is there because a USB data line can only go to one thing at a time. It's like a network switch with one uplink: my Mac plugs into one side, and the mouse, keyboard, and ESP32 all share the other.
+
+## Electricity
+
+- Voltage (V) is how hard it's being pushed, like water pressure
+- Current (A) is how much is flowing
+- Resistance (Ω) is how narrow the pipe is
+- GND is the way back, and it counts as 0V. "5V" just means 5V higher than GND.
+
+![A full loop works, a missing GND doesn't](images/loop.png)
+
+I had the picture on the right at first. The USB-C ground pins weren't connected to the rest of GND, so the board would've just been dead.
+
+## USB-C and the two 5.1k resistors
+
+USB-C chargers don't send 5V until they know something is plugged in. They check by reading the voltage on a pin called CC.
+
+![What the charger reads with and without the resistor](images/cc.png)
+
+The math: 5V × 5.1 / (56 + 5.1) = about 0.4V. Two resistors splitting a voltage like this is called a voltage divider.
+
+- There are two CC pins because the cable can go in either way, so each one gets its own resistor (R1 and R2)
+- D+ and D- are the data wires. They show up twice on the connector for the same reason, so the matching ones get tied together.
+
+Here's the real thing in my schematic, USB-C on the left and the regulator on the right:
+
+![USB-C port and regulator from my schematic](images/sch-power.png)
+
+## Regulator (U1)
+
+It's like the power supply in a PC: one voltage comes in, and the voltage the parts actually need comes out. Here that's 5V in and 3.3V out, because 5V would fry the ESP32.
+
+I swapped the first one out because it could only do about 200mA, and Wi-Fi can spike to around 500mA. The AP2112K does 600mA.
+
+## Capacitors
+
+A capacitor is a tiny energy tank. When a chip suddenly wants more power, the capacitor covers it until the supply catches up.
+
+![Right and wrong way to wire a capacitor](images/cap.png)
+
+- It doesn't short 3.3V to GND because there's a gap inside, so steady current can't get through
+- Big ones (10uF) handle slow dips, small ones (100nF) handle fast spikes. The ESP32 gets one of each.
+- They go as close to the chip's power pin as possible
+
+## ESP32 (U2)
+
+It's a module, so the chip, storage, crystal, and antenna are already inside. I picked it because the RP2040 and STM32F103 don't have Wi-Fi.
+
+- SW1 is reset. It pulls the EN (enable) pin to GND, which turns the chip off until I let go.
+- SW2 is boot. Hold it while resetting to force the ESP32 to accept new code, in case bad code locks me out.
+- IO0, IO3, IO45, and IO46 get read at startup to pick how it boots (kinda like BIOS settings), so I don't plug anything into them
+- IO pins are 3.3V only. Never put 5V into one.
+
+## USB hub (U3) and crystal (Y1)
+
+<img src="images/sch-hub.png" width="560" alt="USB hub and crystal from my schematic">
+
+- USB_D+ and USB_D- on the left go to my Mac. The pairs on the right go to the ESP32 and the two USB-A ports. Port 4 is unused, so it gets X's.
+- The crystal vibrates at exactly 12MHz, like a metronome. USB needs timing that precise.
+- C6 and C7 go from each side of the crystal to GND. I had them at 1uF, which was about 50,000 times too big. They're 20pF for now, and the real value depends on which crystal I buy.
 
 ## Reading a schematic
-- Reference letters: **J** connector, **R** resistor, **C** capacitor, **U** chip, **SW** switch
-- Lines = wires. Same wire = same electrical point.
-- **Power symbols** (GND, +3V3, VBUS): every symbol with the same name is connected
-- **Labels** work the same way, like walkie-talkie channels. A label alone connects to nothing.
-- A capacitor touching a pin does **not** put the pin on a power net. The pin still needs its own GND or +3V3 symbol.
-- **Value** = what it is electrically (5.1k, 1uF). **Footprint** = its physical pads on the board.
 
-## Symbols, footprints, pads
-- **Symbol**: the drawing in the schematic (what it does)
-- **Footprint**: the set of copper pads on the board (where it physically goes)
-- **Pad**: bare copper where a leg gets soldered. Green solder mask covers everything else.
-- Pin numbers must match pad numbers. Always check the footprint against the datasheet.
-- **SMD pads** are flat on the surface. **Through-hole pads** are copper rings around a drilled hole.
-- **0805** = 0.08 × 0.05 in (2.0 × 1.25 mm). An easy size to hand-solder.
-- Parts come onto the PCB from the schematic (**Tools → Update PCB from Schematic**), not placed straight on the board
+J = connector, R = resistor, C = capacitor, U = chip, SW = button, Y = crystal.
 
-## USB-C (J1)
-- Reversible: row B is row A rotated 180°, so tie **A6↔B6 (D+)** and **A7↔B7 (D-)**
-- VBUS pins A4, A9, B4, B9 → all tied together
-- GND pins A1, A12, B1, B12 + SHIELD → GND
-- SBU1/SBU2: unused here, so no-connect X
-- **CC1 and CC2 each get their own 5.1kΩ to GND** (R1, R2). The charger sees them and turns 5V on.
-- Math: charger's 56k pull-up + my 5.1k pull-down → about 0.42V = "device found"
-- No CC resistors = no power from most USB-C chargers
+![Matching labels connect, a label by itself doesn't](images/labels.png)
 
-## Power (U1, C1, C2)
-- ESP32 runs on **3.3V**. 5V would damage it.
-- **AP2112K-3.3** LDO regulator: VIN ← 5V, VOUT → 3.3V, EN tied to VIN (always on), NC gets an X
-- Swapped from the XC6206 (200 mA max) because Wi-Fi bursts pull up to ~500 mA (AP2112K does 600 mA)
-- C1 = 1µF on the input, C2 = 10µF on the output. Without the output cap the regulator can oscillate.
-- A part's **value** is what goes on the parts list. Changing the symbol doesn't update the value text.
+GND, +3V3, and VBUS (USB's 5V) work the same way. Every GND symbol is secretly one big wire.
 
-## ESP32-S3-WROOM-1 (U2)
-- Module = chip + flash + crystal + Wi-Fi antenna in one metal can
-- Picked over RP2040 / STM32F103 because I want Wi-Fi downloads and enough RAM for GIFs (STM32F103 has only 20 KB)
-- 3V3 (pin 2) → +3V3, GND (pins 1, 40, 41) → GND
-- **C3 10µF + C4 100nF** right at the 3V3 pin (big cap = slow dips, small cap = fast spikes)
-- **EN (pin 3)** = on switch: R3 10k to 3.3V, C5 1µF to GND (slow start), SW1 to GND = reset button
-- **IO0 (pin 27)** + SW2 to GND = boot button for download mode
-- USB_D+ → pin 14, USB_D- → pin 13 (USB is built in)
-- **Strapping pins** IO0, IO3, IO45, IO46: read at startup, so keep sensors off them
-- IO35-IO37: used for PSRAM on some module versions, so avoid them
+## Symbol vs footprint
 
-## Screen (J2)
-- 1x8 header for an ST7789 240×240 SPI screen module
-- 1 GND, 2 +3V3, 3 SCK IO12, 4 MOSI IO11, 5 RES IO8, 6 DC IO9, 7 CS IO10, 8 backlight IO7
-- A header instead of soldering the screen on, so screens are swappable
-- Check the screen's pin order before buying
-- Libraries: AnimatedGIF, TFT_eSPI / Adafruit_ST7789
+![Symbol, footprint, and real part](images/parts.png)
 
-## Headers (J2, J3)
-- Header pins = metal posts snapped off a 40-pin strip, soldered into through-hole pads
-- **Pitch 2.54 mm** (0.1 in) = breadboard spacing
-- `Conn_01x07_Pin` = 1 row × 7, male. `_Socket` = female.
-- `PinHeader_1x07_P2.54mm_Vertical` = 1×7, 2.54 mm pitch, pins straight up
-- Male and female fit the same footprint holes, so I can choose when buying parts
-- J3 (1x7): GND, 3V3, IO1, IO2, IO4, IO5, IO6 (labels F1 to F5)
-- Every other unused ESP32 pin (IO13 to IO18, IO21, IO38, IO39, TXD0, RXD0, ...) has a no-connect X
-- Never put 5V into an IO pin (3.3V only)
+- A pad is bare copper that a part gets soldered to. A footprint is all the pads for one part.
+- Pin 1 on the symbol has to be pad 1 on the footprint, or the board is wired wrong even if the schematic is perfect
+- The footprint has to match the exact part I buy, so check the datasheet before ordering
+- 0805 is just a size, 2.0 × 1.25mm. Small, but I can still solder it by hand.
 
-## ERC
-- Open: **Inspect → Electrical Rules Checker** (ladybug icon). No hotkey.
-- Pin not connected → wire it or press **Q** for a no-connect X
-- Input Power pin not driven → add **PWR_FLAG** on VBUS and GND
-- Label connected to only one pin → add the matching label on the other end
-- Unconnected wire endpoint → drag onto a pin end or delete the stub
-- A wire that *looks* connected might not be. The end has to sit exactly on the pin tip.
-- PCB Editor has its own checker: **DRC**
+## Pin headers (J2 and J3)
 
-## KiCad hotkeys
-- **A** add part, **P** power symbol, **W** wire, **L** label, **Q** no-connect, **E** edit properties
-- **Tools → Assign Footprints** to set footprints in bulk
-- Right-click → **Change Symbol** to swap a part
+![Male pins and a female socket](images/headers.png)
 
-## Workflow lessons
-- **Cmd+S in both the Schematic and PCB editors.** KiCad sat open for a week and my main files were empty. Everything was only in the autosave (`.history`, **File → Local History**).
-- Git: commit + push before switching computers, pull before starting
-- KiCad files don't merge well, so don't edit on two machines without pulling
-- easyeda2kicad library lives in `lib/` with project library tables, so both computers have it
-- New imports: `easyeda2kicad --full --lcsc_id=<part> --output ~/Documents/devboard/lib/easyeda2kicad`
+Both kinds fit the same holes, so I can decide when I buy parts.
 
-## Resources
-- Raspberry Pi "Hardware design with RP2040" / Espressif ESP32-S3-WROOM-1 datasheet
-- Phil's Lab and Shawn Hymel's "KiCad: Getting Started" (YouTube)
-- SparkFun beginner tutorials, "USB in a NutShell" (beyondlogic.org)
-- Wokwi (browser MCU simulator), Falstad (circuit simulator)
-- MIT OCW 6.002 Circuits and Electronics
+J2 is in the same order as the Waveshare 1.69" screen:
 
-## Next
-- ERC is at 0 errors
-- Decide how the USB-A port works, add it to the schematic
-- Update PCB from Schematic → layout
+| Pin | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|---|---|---|---|
+| Goes to | 3.3V | GND | IO11 | IO12 | IO10 | IO9 | IO8 | IO7 |
+| Screen calls it | VCC | GND | DIN | CLK | CS | DC | RST | BL |
+
+J3 is for whatever I want to plug in later:
+
+| Pin | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|---|---|---|---|---|---|---|---|
+| Goes to | GND | 3.3V | IO1 | IO2 | IO4 | IO5 | IO6 |
+
+## KiCad cheat sheet
+
+| Key | Does |
+|---|---|
+| A | add a part |
+| P | add a power symbol |
+| W | draw a wire |
+| L | add a label |
+| Q | put an X on an unused pin |
+| E | edit a part |
+
+ERC checks the schematic and DRC checks the board. Both are under Inspect.
+
+| ERC says | Do this |
+|---|---|
+| Pin not connected | wire it, or press Q if it's unused |
+| Input Power pin not driven | add a PWR_FLAG to that power line |
+| Label connected to only one pin | add the same label on the other end |
+| Unconnected wire endpoint | drag it onto the pin, or delete it |
+
+Stuff that got me:
+
+- KiCad was open for a week and I never saved. File > Local History had all of it.
+- Change Symbol keeps the old part name. Fix the Value too, or I'll order the wrong chip.
+- Two parts can't share a name. I had two J2s and KiCad merged them.
+- Push before switching computers, pull before starting. KiCad files don't merge well.
+
+## Where I'm at (Dec 15)
+
+- [x] Schematic, 0 ERC errors
+- [x] Parts placed
+- [x] USB data lines and crystal routed
+- [ ] Everything else: GND, 5V, 3.3V, buttons, CC resistors, and the header pins. DRC says 72 connections left, and half of them are GND.
+- [ ] 0 DRC errors, then order it
